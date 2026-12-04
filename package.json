@@ -107,5 +107,8 @@
     "sinon-chai": "^3.5.0",
     "typescript": "^5.0.4",
     "yargs": "^17.4.0"
+  },
+  "resolutions": {
+    "tar": "^8.0.2"
   }
 }

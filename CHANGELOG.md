@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fix: `requestREST` could send your API key or access token to another host. It treated any URL that started with the `baseURL` string as being on it, so `https://app.useanvil.com.example.com/...` got the `Authorization` header, and it joined a path to the `baseURL` without a slash, so `.example.com/...` became a request to `app.useanvil.com.example.com`. A full URL now has to have the `baseURL`'s scheme, host and port, or the request is refused with an error before anything is sent, as python-anvil and dotnet-anvil do. A path always goes to the `baseURL`, with one `/` between them.
+
 ## [v4.6.0]
 
 - Update `@anvilco/types` to `^1.2.0`, with the production API's current types.

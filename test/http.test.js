@@ -180,12 +180,35 @@ describe('Anvil API Client over HTTP', function () {
       }
     })
 
-    it('uses a full URL as-is when it already starts with the baseURL', async function () {
+    it('uses a full URL as-is when it is on the baseURL origin', async function () {
       const client = createClient()
 
       await client.requestREST(`${server.baseURL}/api/v1/some-endpoint`, { method: 'GET' }, { dataType: 'json' })
 
       expect(server.requests[0].url).to.eql('/api/v1/some-endpoint')
+    })
+
+    it('refuses a full URL on another origin without sending anything', async function () {
+      const other = await startServer(() => ({ json: { data: { ok: true } } }))
+      const client = createClient()
+      const url = `${other.baseURL}/steal`
+
+      try {
+        await expect(client.requestREST(url, { method: 'GET' }, { dataType: 'json' }))
+          .to.be.rejectedWith(`${url} is not on the client's baseURL, ${server.baseURL}.`)
+        expect(other.requests).to.have.length(0)
+        expect(server.requests).to.have.length(0)
+      } finally {
+        await other.close()
+      }
+    })
+
+    it('sends a path without a leading slash to the baseURL host', async function () {
+      const client = createClient()
+
+      await client.requestREST('@attacker.example/steal', { method: 'GET' }, { dataType: 'json' })
+
+      expect(server.requests[0].url).to.eql('/@attacker.example/steal')
     })
   })
 

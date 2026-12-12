@@ -158,6 +158,34 @@ describe('Anvil API Client', function () {
       expect(client._url('/graphql')).to.equal('https://staging.useanvil.com/graphql')
     })
 
+    it('joins a path to the baseURL with one slash, so it stays on the baseURL host', function () {
+      const client = new Anvil({ apiKey: 'abc123' })
+      expect(client._url('api/v1/fill')).to.equal('https://app.useanvil.com/api/v1/fill')
+      expect(client._url('@attacker.example/steal')).to.equal('https://app.useanvil.com/@attacker.example/steal')
+      expect(client._url('.attacker.example/steal')).to.equal('https://app.useanvil.com/.attacker.example/steal')
+      expect(client._url('//attacker.example/steal')).to.equal('https://app.useanvil.com/attacker.example/steal')
+    })
+
+    it('uses a full URL on the baseURL origin as-is', function () {
+      const client = new Anvil({ apiKey: 'abc123' })
+      expect(client._url('https://app.useanvil.com/api/v1/fill')).to.equal('https://app.useanvil.com/api/v1/fill')
+      expect(client._url('https://APP.useanvil.com:443/api/v1/fill')).to.equal('https://APP.useanvil.com:443/api/v1/fill')
+    })
+
+    it('refuses a full URL on any other origin', function () {
+      const client = new Anvil({ apiKey: 'abc123' })
+      for (const url of [
+        'https://app.useanvil.com.attacker.example/steal',
+        'https://app.useanvil.com@attacker.example/steal',
+        'https://attacker.example/steal',
+        'http://app.useanvil.com/api/v1/fill',
+        'https://app.useanvil.com:8443/api/v1/fill',
+        'javascript:alert(1)',
+      ]) {
+        expect(() => client._url(url), url).to.throw(`${url} is not on the client's baseURL, https://app.useanvil.com.`)
+      }
+    })
+
     it('accepts baseUrl as another spelling of baseURL', async function () {
       const client = new Anvil({ apiKey: 'abc123', baseUrl: 'https://staging.useanvil.com' })
       expect(client.options.baseURL).to.equal('https://staging.useanvil.com')
@@ -462,7 +490,7 @@ describe('Anvil API Client', function () {
           expect(client._request).to.have.been.calledOnce
 
           const [url, options] = client._request.lastCall.args
-          expect(url).to.eql('/api/v1/fill/cast123.pdf')
+          expect(url).to.eql('https://app.useanvil.com/api/v1/fill/cast123.pdf')
           expect(options).to.eql({
             method: 'POST',
             body: JSON.stringify(payload),
@@ -482,7 +510,7 @@ describe('Anvil API Client', function () {
           expect(client._request).to.have.been.calledOnce
 
           const [url, options] = client._request.lastCall.args
-          expect(url).to.eql('/api/v1/fill/cast123.pdf?versionNumber=5')
+          expect(url).to.eql('https://app.useanvil.com/api/v1/fill/cast123.pdf?versionNumber=5')
           expect(options).to.eql({
             method: 'POST',
             body: JSON.stringify(payload),
@@ -556,7 +584,7 @@ describe('Anvil API Client', function () {
           expect(client._request).to.have.been.calledOnce
 
           const [url, options] = client._request.lastCall.args
-          expect(url).to.eql('/api/v1/generate-pdf')
+          expect(url).to.eql('https://app.useanvil.com/api/v1/generate-pdf')
           expect(options).to.eql({
             method: 'POST',
             body: JSON.stringify(payload),

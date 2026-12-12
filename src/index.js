@@ -730,8 +730,9 @@ class Anvil {
       options.body = operationJSON
     }
 
+    const url = this._url('/graphql')
     const result = await this._wrapRequest(
-      () => this._request('/graphql', this._withTimeout(options, clientOptions)),
+      () => this._request(url, this._withTimeout(options, clientOptions)),
       clientOptions,
     )
     const { response, statusCode, data, errors } = result
@@ -757,8 +758,10 @@ class Anvil {
    * @returns {Promise<RESTResponse>}
    */
   async requestREST (url, fetchOptions, clientOptions) {
+    // Before _wrapRequest, so a refused URL doesn't take a turn from the rate limiter
+    const fullURL = this._url(url)
     const result = await this._wrapRequest(
-      () => this._request(url, this._withTimeout(fetchOptions, clientOptions)),
+      () => this._request(fullURL, this._withTimeout(fetchOptions, clientOptions)),
       clientOptions,
     )
     const { response, statusCode, data, errors } = result
@@ -869,15 +872,12 @@ class Anvil {
   }
 
   /**
-   * @param {string} url
+   * @param {string} url A full URL, from _url
    * @param {Object} options
    * @returns {Promise<import('undici').Response>}
    * @private
    */
   _request (url, options) {
-    if (!url.startsWith(this.options.baseURL)) {
-      url = this._url(url)
-    }
     const opts = {
       dispatcher: this.dispatcher,
       ...this._addDefaultHeaders(options),
@@ -1039,12 +1039,26 @@ class Anvil {
   }
 
   /**
-   * @param {string} path
+   * The full URL for a path like `/api/v1/fill/abc.pdf`. A full URL is used as-is if it is
+   * on the baseURL's origin. One anywhere else is refused, as it would get the client's
+   * credentials: a string prefix test would let `https://app.useanvil.com.example.com` through.
+   * @param {string} pathOrURL
    * @returns {string}
    * @private
    */
-  _url (path) {
-    return this.options.baseURL + path
+  _url (pathOrURL) {
+    const { baseURL } = this.options
+    if (!URL.canParse(pathOrURL)) {
+      // Always one slash between them, so the path can't run on into the host,
+      // e.g. `.example.com/x` making it https://app.useanvil.com.example.com
+      return `${baseURL}/${pathOrURL.replace(/^\/+/, '')}`
+    }
+    if (new URL(pathOrURL).origin !== new URL(baseURL).origin) {
+      throw new Error(
+        `${pathOrURL} is not on the client's baseURL, ${baseURL}. Pass a path like /api/v1/..., or make a client with that baseURL.`,
+      )
+    }
+    return pathOrURL
   }
 
   /**

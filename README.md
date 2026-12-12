@@ -540,7 +540,7 @@ const result = await this.requestREST(
 )
 ```
 
-* `url` (String) - URL from the baseURL. e.g. `/api/v1/fill`
+* `url` (String) - A path, sent to the baseURL, e.g. `/api/v1/fill`. A full URL is sent as-is only if it has the baseURL's scheme, host and port; one anywhere else is refused with an error, as it would get your credentials.
 * `fetchOptions` (Object) - Options passed to [fetch](https://undici.nodejs.org/#/docs/api/Fetch). The client uses [undici](https://github.com/nodejs/undici)'s `fetch`.
 * `clientOptions` (Object) - _optional_ Any additional options for the request
   * `dataType` (Enum[String]) - _optional_ Set the type of the `data` value that is returned in the resolved `Promise`. Defaults to `'buffer'`, `'arrayBuffer'`, `'stream'`, and `'json'` are also supported.

@@ -321,7 +321,7 @@ declare class Anvil {
      */
     private _withTimeout;
     /**
-     * @param {string} url
+     * @param {string} url A full URL, from _url
      * @param {Object} options
      * @returns {Promise<import('undici').Response>}
      * @private
@@ -353,7 +353,10 @@ declare class Anvil {
      */
     private _shouldThrow;
     /**
-     * @param {string} path
+     * The full URL for a path like `/api/v1/fill/abc.pdf`. A full URL is used as-is if it is
+     * on the baseURL's origin. One anywhere else is refused, as it would get the client's
+     * credentials: a string prefix test would let `https://app.useanvil.com.example.com` through.
+     * @param {string} pathOrURL
      * @returns {string}
      * @private
      */

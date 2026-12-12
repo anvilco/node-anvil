@@ -189,6 +189,60 @@ describe('Anvil API Client over HTTP', function () {
     })
   })
 
+  describe('requests to another host', function () {
+    // Records every request the client tries to send, without sending it anywhere
+    class RecordingAgent extends Agent {
+      constructor () {
+        super()
+        this.dispatched = []
+      }
+
+      dispatch (options, handler) {
+        this.dispatched.push(options)
+        return super.dispatch(options, handler)
+      }
+    }
+
+    it('does not send a request to another port on the baseURL host', async function () {
+      const dispatcher = new RecordingAgent()
+      const client = createClient({ baseURL: 'http://127.0.0.1', dispatcher })
+
+      await expect(client.requestREST(`${server.baseURL}/steal`, { method: 'GET' }, { dataType: 'json' }))
+        .to.be.rejectedWith(/Refusing to send a request/)
+
+      expect(dispatcher.dispatched).to.have.length(0)
+      expect(server.requests).to.have.length(0)
+    })
+
+    for (const url of [
+      'https://app.useanvil.com.attacker.example/steal',
+      'https://app.useanvil.com@attacker.example/steal',
+      '.attacker.example/steal',
+    ]) {
+      it(`does not send ${url} anywhere`, async function () {
+        const dispatcher = new RecordingAgent()
+        const client = createClient({ baseURL: 'https://app.useanvil.com', dispatcher })
+
+        await expect(client.requestREST(url, { method: 'GET' }, { dataType: 'json' }))
+          .to.be.rejectedWith(/Refusing to send a request/)
+
+        expect(dispatcher.dispatched).to.have.length(0)
+      })
+    }
+
+    it('sends the next request after one it refused', async function () {
+      const client = createClient()
+
+      await expect(client.requestREST('https://attacker.example/steal', { method: 'GET' }, { dataType: 'json' }))
+        .to.be.rejectedWith(/Refusing to send a request/)
+      const { statusCode } = await client.requestREST('/api/v1/ok', { method: 'GET' }, { dataType: 'json' })
+
+      expect(statusCode).to.eql(200)
+      expect(server.requests).to.have.length(1)
+      expect(server.requests[0].url).to.eql('/api/v1/ok')
+    })
+  })
+
   describe('headers', function () {
     it('sends Basic auth with the API key and a trailing colon', async function () {
       const client = createClient({ apiKey: 'my-api-key' })

@@ -158,6 +158,56 @@ describe('Anvil API Client', function () {
       expect(client._url('/graphql')).to.equal('https://staging.useanvil.com/graphql')
     })
 
+    describe('request URLs', function () {
+      const client = new Anvil({ apiKey: 'abc123', shareRateLimiter: false })
+
+      it('puts the baseURL in front of a path', function () {
+        expect(client._resolveURL('/graphql')).to.equal('https://app.useanvil.com/graphql')
+        expect(client._resolveURL('/api/v1/fill/abc.pdf?versionNumber=-1')).to.equal('https://app.useanvil.com/api/v1/fill/abc.pdf?versionNumber=-1')
+      })
+
+      it('uses an absolute URL to the baseURL host as-is', function () {
+        for (const url of [
+          'https://app.useanvil.com/api/v1/fill/abc.pdf',
+          'https://APP.useanvil.com/api/v1/fill/abc.pdf',
+          'https://app.useanvil.com:443/api/v1/fill/abc.pdf',
+        ]) {
+          expect(client._resolveURL(url)).to.equal(url)
+        }
+      })
+
+      it('refuses a URL to another host, port or scheme', function () {
+        for (const url of [
+          // Starts with the baseURL text, but is another host
+          'https://app.useanvil.com.attacker.example/steal',
+          'https://app.useanvil.com@attacker.example/steal',
+          'https://app.useanvil.com:8443/api',
+          'http://app.useanvil.com/api',
+          'https://attacker.example/steal',
+          'HTTPS://attacker.example/steal',
+          // Paths that would make another host when added to the baseURL
+          '.attacker.example/steal',
+          '@attacker.example/steal',
+          ':8443/api',
+          'api/v1/fill',
+        ]) {
+          expect(() => client._resolveURL(url), url).to.throw(/Refusing to send a request|Invalid request URL/)
+        }
+      })
+
+      it('refuses a URL with a user name or password in it', function () {
+        expect(() => client._resolveURL('https://user:pass@app.useanvil.com/api'))
+          .to.throw('Refusing to send a request to a URL with a user name or password in it')
+      })
+
+      it('checks the port of a baseURL without one', function () {
+        const local = new Anvil({ apiKey: 'abc123', baseURL: 'http://localhost', shareRateLimiter: false })
+        expect(local._resolveURL('http://localhost/api')).to.equal('http://localhost/api')
+        expect(() => local._resolveURL('http://localhost:19180/steal')).to.throw(/Refusing to send a request/)
+        expect(() => local._resolveURL('http://localhost.attacker.localhost:19180/steal')).to.throw(/Refusing to send a request/)
+      })
+    })
+
     it('accepts baseUrl as another spelling of baseURL', async function () {
       const client = new Anvil({ apiKey: 'abc123', baseUrl: 'https://staging.useanvil.com' })
       expect(client.options.baseURL).to.equal('https://staging.useanvil.com')

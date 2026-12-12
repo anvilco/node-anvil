@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Only send a request, and the credentials with it, to the `baseURL`'s scheme, host and port. A URL passed to `requestREST` that only began with the `baseURL` text, like `https://app.useanvil.com.example.com/...`, or a path that made another host when added to the `baseURL`, like `.example.com/...` or `:8443/...`, was sent to that host with the API key or access token. Such a request now rejects without being sent. Redirects already dropped the `Authorization` header on the way to another host.
+
 ## [v4.6.0]
 
 - Update `@anvilco/types` to `^1.2.0`, with the production API's current types.

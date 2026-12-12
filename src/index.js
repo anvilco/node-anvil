@@ -221,6 +221,9 @@ function isConnectionError (err) {
   return Array.isArray(cause.errors) && cause.errors.some((e) => CONNECTION_ERROR_CODES.has(e?.code))
 }
 
+// A scheme followed by //, as in https://
+const ABSOLUTE_URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i
+
 // Three dot-separated base64url segments. The signature can be empty.
 const JWT_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/
 
@@ -875,9 +878,7 @@ class Anvil {
    * @private
    */
   _request (url, options) {
-    if (!url.startsWith(this.options.baseURL)) {
-      url = this._url(url)
-    }
+    url = this._resolveURL(url)
     const opts = {
       dispatcher: this.dispatcher,
       ...this._addDefaultHeaders(options),
@@ -1045,6 +1046,32 @@ class Anvil {
    */
   _url (path) {
     return this.options.baseURL + path
+  }
+
+  /**
+   * The full URL to send a request to: `url` itself if it's absolute, or the baseURL
+   * followed by `url`. Throws unless it has the baseURL's scheme, host and port, since the
+   * request carries this client's credentials.
+   * @param {string} url
+   * @returns {string}
+   * @private
+   */
+  _resolveURL (url) {
+    const resolved = ABSOLUTE_URL_RE.test(url) ? url : this._url(url)
+    const { origin } = new URL(this.options.baseURL)
+    let target
+    try {
+      target = new URL(resolved)
+    } catch (err) {
+      throw new Error(`Invalid request URL: ${resolved}`)
+    }
+    if (target.origin !== origin) {
+      throw new Error(`Refusing to send a request to ${target.origin}, which is not the baseURL (${origin}): it would get this client's credentials`)
+    }
+    if (target.username || target.password) {
+      throw new Error('Refusing to send a request to a URL with a user name or password in it')
+    }
+    return resolved
   }
 
   /**

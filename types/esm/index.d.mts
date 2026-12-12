@@ -359,6 +359,15 @@ declare class Anvil {
      */
     private _url;
     /**
+     * The full URL to send a request to: `url` itself if it's absolute, or the baseURL
+     * followed by `url`. Throws unless it has the baseURL's scheme, host and port, since the
+     * request carries this client's credentials.
+     * @param {string} url
+     * @returns {string}
+     * @private
+     */
+    private _resolveURL;
+    /**
      * @param {Object} headerObject
      * @param {Object} headerObject.options
      * @param {Object} headerObject.headers

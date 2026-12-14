@@ -26,7 +26,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@anvilco/anvil@workspace:."
   dependencies:
-    "@anvilco/types": "npm:^1.2.0"
+    "@anvilco/types": "npm:^1.3.0"
     "@babel/cli": "npm:^7.22.10"
     "@babel/core": "npm:^7.18.2"
     "@babel/eslint-parser": "npm:^7.18.2"
@@ -60,10 +60,10 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@anvilco/types@npm:^1.2.0":
-  version: 1.2.0
-  resolution: "@anvilco/types@npm:1.2.0"
-  checksum: 10c0/f9b185352ce25c6e912706027554d9e7a9f99c40137b3a7a6f49b50d0eed130fde36dda7ab341a5f7dcd78e218c3c7e033ae798f8a0f0ae437f15b3fb4cdaac2
+"@anvilco/types@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "@anvilco/types@npm:1.3.0"
+  checksum: 10c0/43262d7853f433c763ddf013c6e18503dbf86e954858128fc7ac8e83686d4228ea4b4032ba43a5d969af2c713be611990c40b43c92e3fb711a9d7009c29dc373
   languageName: node
   linkType: hard
 

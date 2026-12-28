@@ -9,7 +9,10 @@
   "keywords": [
     "pdf",
     "pdf-fill",
-    "json-to-pdf"
+    "json-to-pdf",
+    "bun",
+    "deno",
+    "cloudflare-workers"
   ],
   "bugs": {
     "url": "https://github.com/anvilco/node-anvil/issues"

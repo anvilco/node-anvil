@@ -7,6 +7,9 @@ import { ReadableStream } from 'stream/web'
 import { FormData as UndiciFormData } from 'undici'
 
 import Anvil from '../index'
+// The built client's own copy, so that changing it changes what the client does. dist/ is
+// only there once built, which yarn test does first.
+// eslint-disable-next-line import/no-unresolved
 import { runtime } from '../dist/runtime'
 
 // The FormData the client sends files with: Bun's and Deno's own, or undici's

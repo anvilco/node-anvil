@@ -7,6 +7,9 @@ import { Readable } from 'stream'
 import { Agent } from 'undici'
 
 import Anvil, { AnvilRequestError } from '../index'
+// The built client's own copy, so that changing it changes what the client does. dist/ is
+// only there once built, which yarn test does first.
+// eslint-disable-next-line import/no-unresolved
 import { runtime } from '../dist/runtime'
 
 const assetsDir = path.join(__dirname, 'assets')

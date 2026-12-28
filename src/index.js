@@ -202,16 +202,27 @@ function agentWithTimeout (timeout) {
 }
 
 /**
+ * Whether the client times requests out itself, rather than with undici's timeouts, which
+ * don't work on Bun, Deno or Cloudflare Workers
+ * @returns {boolean}
+ * @private
+ */
+function timesOutItself () {
+  return runtime.isBun || runtime.isDeno || runtime.isWorkers
+}
+
+/**
  * The fetch, and the FormData it can send, for a request. undici's, except on Bun, whose
- * undici is its own fetch anyway, and on Deno, where undici can wait forever for a response
- * cut short. Deno still uses undici for a dispatcher of your own, which only undici takes.
+ * undici is its own fetch anyway, and on Deno and Cloudflare Workers, where undici's fetch
+ * can wait forever for a response. Deno still uses undici for a dispatcher of your own,
+ * which only undici takes.
  * `streamsFiles` is whether FormData sends a StreamedFile's stream, which only undici's does.
  * @param {any} dispatcher A dispatcher the request was given, rather than one of our own
  * @returns {{ fetch: typeof undiciFetch, FormData: typeof UndiciFormData, streamsFiles: boolean }}
  * @private
  */
 function transportFor (dispatcher) {
-  if (runtime.isBun || (runtime.isDeno && !dispatcher)) {
+  if (runtime.isBun || runtime.isWorkers || (runtime.isDeno && !dispatcher)) {
     // @ts-ignore The runtime's fetch and FormData, which have their own types
     return { fetch: globalThis.fetch, FormData: globalThis.FormData, streamsFiles: false }
   }
@@ -366,6 +377,9 @@ const CONNECTION_ERROR_CODES = new Set([
 // Deno's own fetch gives no codes, only its HTTP client's messages: one for failing to
 // connect (refused, DNS and the like), and one for the connection closing before the response
 const DENO_CONNECTION_ERROR_RE = /client error \(Connect\)|connection closed before message completed/
+// Cloudflare Workers' fetch says this for any connection that fails. From fetch itself, rather
+// than from reading the body, it means there was no response.
+const WORKERS_CONNECTION_ERROR = 'Network connection lost.'
 
 /**
  * @param {any} err
@@ -377,6 +391,7 @@ function isConnectionError (err) {
   if (!cause) return false
   if (CONNECTION_ERROR_CODES.has(cause.code)) return true
   if (runtime.isDeno && DENO_CONNECTION_ERROR_RE.test(cause.message)) return true
+  if (runtime.isWorkers && cause.message === WORKERS_CONNECTION_ERROR) return true
   // Node reports a failure to connect to any of a host's addresses as an AggregateError
   return Array.isArray(cause.errors) && cause.errors.some((e) => CONNECTION_ERROR_CODES.has(e?.code))
 }
@@ -446,6 +461,8 @@ class Anvil {
     this.dispatcher = this.options.dispatcher || agentWithTimeout(this.options.timeout)
     if (this.options.dispatcher && runtime.isBun) {
       console.warn(new Warning('Bun does not support undici dispatchers, so the `dispatcher` option has no effect. For a proxy, set HTTPS_PROXY.'))
+    } else if (this.options.dispatcher && runtime.isWorkers) {
+      console.warn(new Warning('The `dispatcher` option has no effect on Cloudflare Workers, where requests are sent with the Workers fetch.'))
     }
   }
 
@@ -908,8 +925,10 @@ class Anvil {
       options.signal = abortController.signal
       options.body = form
       // When following redirects, fetch keeps a copy of the body to send again, and that
-      // copy would buffer every file in memory. The API doesn't redirect uploads.
-      options.redirect = 'error'
+      // copy would buffer every file in memory. The API doesn't redirect uploads. Workers
+      // only take 'error' behind a compatibility flag, so there a redirect is returned as an
+      // error response instead.
+      options.redirect = runtime.isWorkers ? 'manual' : 'error'
     } else {
       options.headers['Content-Type'] = 'application/json'
       options.body = operationJSON
@@ -1050,8 +1069,8 @@ class Anvil {
    */
   _withTimeout (options, clientOptions) {
     const timeout = clientOptions?.timeout
-    // On Bun and Deno, _request times requests out itself
-    if (timeout === undefined || options?.dispatcher || this.options.dispatcher || runtime.isBun || runtime.isDeno) {
+    // Or _request times it out itself
+    if (timeout === undefined || options?.dispatcher || this.options.dispatcher || timesOutItself()) {
       return options
     }
     return { ...options, dispatcher: agentWithTimeout(timeout) }
@@ -1086,9 +1105,7 @@ class Anvil {
         }
       }
     }
-    // Bun has no undici timeouts, and on Deno undici's don't notice a connection that has
-    // gone, so the client times requests out itself
-    if (runtime.isBun || runtime.isDeno) {
+    if (timesOutItself()) {
       return fetchWithTimeout(fetch, url, opts, timeout === undefined ? this.options.timeout : timeout)
     }
     return fetch(url, opts)

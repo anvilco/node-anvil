@@ -1467,9 +1467,9 @@ describe('Anvil API Client over HTTP', function () {
     })
   })
 
-  // Bun and Deno send requests with their own fetch and FormData, and the client times them
-  // out itself. These try their way under whichever runtime runs the tests.
-  for (const as of ['Bun', 'Deno']) {
+  // Bun, Deno and Cloudflare Workers send requests with their own fetch and FormData, and the
+  // client times them out itself. These try their way under whichever runtime runs the tests.
+  for (const as of ['Bun', 'Deno', 'Workers']) {
     describe(`as on ${as}`, function () {
       const query = { query: '{ currentUser { eid } }' }
       let original
@@ -1478,6 +1478,7 @@ describe('Anvil API Client over HTTP', function () {
         original = { ...runtime }
         runtime.isBun = as === 'Bun'
         runtime.isDeno = as === 'Deno'
+        runtime.isWorkers = as === 'Workers'
       })
 
       afterEach(function () {
@@ -1605,6 +1606,41 @@ describe('Anvil API Client over HTTP', function () {
           createClient({ dispatcher: new Agent() })
 
           expect(console.warn).to.have.been.calledWith(sinon.match({ message: sinon.match(/^Bun does not support undici dispatchers/) }))
+        })
+      }
+
+      if (as === 'Workers') {
+        it('warns that the dispatcher option has no effect', function () {
+          sinon.stub(console, 'warn')
+
+          createClient({ dispatcher: new Agent() })
+
+          expect(console.warn).to.have.been.calledWith(sinon.match({ message: sinon.match(/^The `dispatcher` option has no effect on Cloudflare Workers/) }))
+        })
+
+        it('returns a redirected upload as an error response, rather than following it', async function () {
+          handler = () => ({ status: 307, headers: { location: '/graphql-elsewhere' } })
+          const client = createClient()
+
+          const { statusCode, errors } = await client.createEtchPacket({
+            variables: { files: [{ id: 'file1', file: Anvil.prepareGraphQLFile(Buffer.from('data'), { filename: 'a.pdf' }) }] },
+          })
+
+          expect(statusCode).to.eql(307)
+          expect(errors).to.eql([{ name: 'Temporary Redirect', message: 'Temporary Redirect' }])
+          expect(server.requests).to.have.length(1)
+        })
+
+        it('retries when the Workers fetch lost the connection before a response', async function () {
+          sinon.stub(globalThis, 'fetch')
+            .onFirstCall().rejects(new Error('Network connection lost.'))
+            .callThrough()
+          const client = createClient({ maxRetries: 1 })
+
+          const { statusCode } = await client.requestGraphQL(query, { dataType: 'json' })
+
+          expect(statusCode).to.eql(200)
+          expect(globalThis.fetch).to.have.been.calledTwice
         })
       }
 

@@ -1,4 +1,5 @@
 import {
+  MAX_WAIT_MS,
   RateLimiter,
   backoffMs,
   parseRetryAfterMs,
@@ -102,6 +103,32 @@ describe('RateLimiter', function () {
       limiter.setLimits(2, 60000)
       await second
       expect(secondAcquired).to.eql(true)
+    })
+
+    // On Cloudflare Workers, a request can't wait on a promise another request made, nor only
+    // on what another request does
+    it('gives each waiting request a promise and a timer of its own', async function () {
+      const clock = sinon.useFakeTimers()
+      try {
+        const limiter = new RateLimiter({ limit: 1, intervalMs: 1000 })
+        await limiter.acquire()
+        let woken = 0
+        limiter._changed().then(() => woken++)
+        limiter._changed().then(() => woken++)
+        expect(limiter._waiters.size).to.eql(2)
+
+        await clock.tickAsync(MAX_WAIT_MS)
+        expect(woken).to.eql(2)
+        expect(limiter._waiters.size).to.eql(0)
+
+        limiter._changed().then(() => woken++)
+        limiter.finish()
+        await clock.tickAsync(0)
+        expect(woken).to.eql(3)
+        expect(clock.countTimers()).to.eql(0)
+      } finally {
+        clock.restore()
+      }
     })
   })
 

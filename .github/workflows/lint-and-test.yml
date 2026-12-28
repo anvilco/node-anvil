@@ -102,6 +102,27 @@ jobs:
     - run: yarn install --immutable
     - run: yarn test:${{ matrix.runtime }}
 
+  # The packed client in Cloudflare Workers, locally with wrangler. Mocha can't run in
+  # Workers, so this is a smoke test of its own: test/workers/run.mjs.
+  workers-test:
+    name: Smoke Test (Cloudflare Workers)
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs:
+      - prepare-node
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - run: corepack enable
+    # wrangler needs Node 22.19 or later; package.json's is 24
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: 'package.json'
+        cache: 'yarn'
+    - run: yarn install --immutable
+    - run: yarn test:workers
+
   build-e2e-package:
     name: Build E2E Package
     runs-on: blacksmith-4vcpu-ubuntu-2404

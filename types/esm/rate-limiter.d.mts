@@ -44,6 +44,7 @@ export const MAX_RETRY_AFTER_MS: 60000;
 export const DEFAULT_MAX_RETRIES: 5;
 export const RETRY_STATUSES: readonly number[];
 export const RETRY_BACKOFF_MS: 100;
+export const MAX_WAIT_MS: 1000;
 export const LIMIT_HEADER: "x-ratelimit-limit";
 export const INTERVAL_HEADER: "x-ratelimit-interval-ms";
 export const RETRY_AFTER_HEADER: "retry-after";
@@ -60,10 +61,8 @@ export class RateLimiter {
         limit?: number;
         intervalMs?: number;
     });
-    _change: {
-        promise: Promise<any>;
-        resolve: (value?: any) => void;
-    };
+    /** @type {Set<() => void>} */
+    _waiters: Set<() => void>;
     limit: number;
     intervalMs: number;
     inFlight: number;
@@ -110,5 +109,15 @@ export class RateLimiter {
      */
     releaseSetupGate(): void;
     _openGate(): void;
+    /**
+     * Resolves the next time the limiter's state changes, or after `ms`.
+     *
+     * For Cloudflare Workers, each waiting request has a promise and a timer of its own. There,
+     * a promise made by one request can't settle once that request has ended, and a request
+     * that is only waiting on what another request does is taken to have hung, and canceled.
+     * @param {number} [ms]
+     * @returns {Promise<void>}
+     */
+    _changed(ms?: number): Promise<void>;
     _notify(): void;
 }

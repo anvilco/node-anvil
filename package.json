@@ -70,6 +70,7 @@
     "check:graphql": "yarn build && node dev/check-graphql.mjs",
     "test:bun": "yarn prepare && bun node_modules/.bin/mocha --config ./test/mocha.js",
     "test:deno": "yarn prepare && deno run -A node_modules/.bin/mocha --config ./test/mocha.js",
+    "test:workers": "npm pack --pack-destination test/workers && mv test/workers/anvilco-anvil-*.tgz test/workers/anvil.tgz && npm --prefix test/workers run prep && npm --prefix test/workers install && node test/workers/run.mjs",
     "test:debug": "yarn test --inspect-brk=0.0.0.0:9223",
     "test-client": "yarn build && node test-client.js",
     "test:watch": "nodemon --signal SIGINT --watch test --watch src -x 'yarn test'",

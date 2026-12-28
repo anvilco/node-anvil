@@ -42,6 +42,9 @@ export const DEFAULT_MAX_RETRIES = 5
 export const RETRY_STATUSES = Object.freeze([500, 502, 503, 504])
 export const RETRY_BACKOFF_MS = 100
 
+// The longest a request waiting on the limiter goes without checking it again
+export const MAX_WAIT_MS = 1000
+
 export const LIMIT_HEADER = 'x-ratelimit-limit'
 export const INTERVAL_HEADER = 'x-ratelimit-interval-ms'
 export const RETRY_AFTER_HEADER = 'retry-after'
@@ -56,8 +59,9 @@ export class RateLimiter {
    * @param {number} [options.intervalMs]
    */
   constructor ({ limit, intervalMs } = {}) {
-    // Resolved and replaced whenever the limiter's state changes, to wake waiting requests
-    this._change = newChange()
+    // Called whenever the limiter's state changes, to wake waiting requests. See _changed.
+    /** @type {Set<() => void>} */
+    this._waiters = new Set()
     // Fall back to 1 request per second if the starting limits are invalid
     this.limit = DEFAULT_REQUEST_LIMIT
     this.intervalMs = DEFAULT_REQUEST_LIMIT_MS
@@ -131,7 +135,7 @@ export class RateLimiter {
   async acquire () {
     // Until the first response has arrived, only the request whose response it will be may go
     while (this.settingInProgress && !this.gateOpen) {
-      await this._change.promise
+      await this._changed()
     }
     if (!this.gateOpen) {
       this.settingInProgress = true
@@ -154,10 +158,10 @@ export class RateLimiter {
 
       if (this.finishedAt.length) {
         // Wait for the oldest response to leave the window, or for the limits to change
-        await Promise.race([sleep(this.finishedAt[0] - windowStart), this._change.promise])
+        await this._changed(this.finishedAt[0] - windowStart)
       } else {
         // Every slot is a request still out; a response will wake us
-        await this._change.promise
+        await this._changed()
       }
     }
   }
@@ -191,19 +195,35 @@ export class RateLimiter {
     }
   }
 
+  /**
+   * Resolves the next time the limiter's state changes, or after `ms`.
+   *
+   * For Cloudflare Workers, each waiting request has a promise and a timer of its own. There,
+   * a promise made by one request can't settle once that request has ended, and a request
+   * that is only waiting on what another request does is taken to have hung, and canceled.
+   * @param {number} [ms]
+   * @returns {Promise<void>}
+   */
+  _changed (ms = MAX_WAIT_MS) {
+    return new Promise((resolve) => {
+      const wake = () => {
+        clearTimeout(timer)
+        this._waiters.delete(wake)
+        resolve()
+      }
+      const timer = setTimeout(wake, Math.min(ms, MAX_WAIT_MS))
+      this._waiters.add(wake)
+    })
+  }
+
   // Wakes everything waiting on the limiter's state
   _notify () {
-    const { resolve } = this._change
-    this._change = newChange()
-    resolve()
+    const waiters = this._waiters
+    this._waiters = new Set()
+    for (const resolve of waiters) {
+      resolve()
+    }
   }
-}
-
-function newChange () {
-  /** @type {(value?: any) => void} */
-  let resolve = () => {}
-  const promise = new Promise((_resolve) => { resolve = _resolve })
-  return { promise, resolve }
 }
 
 // Keyed on a hash of the credentials, not the credentials, and holding each limiter only
@@ -294,10 +314,4 @@ function header (headers, name) {
 function positiveInt (value) {
   const number = parseInt(value)
   return number > 0 ? number : undefined
-}
-
-function sleep (ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms)
-  })
 }

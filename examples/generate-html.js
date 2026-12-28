@@ -3,6 +3,10 @@
 //
 // Run it from a project with @anvilco/anvil installed:
 //   ANVIL_API_KEY=yourKey node generate-html.js
+//
+// Or with Bun or Deno:
+//   ANVIL_API_KEY=yourKey bun generate-html.js
+//   ANVIL_API_KEY=yourKey deno run --allow-net --allow-env --allow-write generate-html.js
 
 import fs from 'fs'
 import Anvil from '@anvilco/anvil'

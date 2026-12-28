@@ -3,6 +3,10 @@
 //
 // Run it from a project with @anvilco/anvil installed:
 //   ANVIL_API_KEY=yourKey npx tsx fill.ts
+//
+// Or with Bun or Deno:
+//   ANVIL_API_KEY=yourKey bun fill.ts
+//   ANVIL_API_KEY=yourKey deno run --allow-net --allow-env --allow-write fill.ts
 
 import fs from 'fs'
 import Anvil from '@anvilco/anvil'

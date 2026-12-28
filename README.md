@@ -818,7 +818,9 @@ See the [PDF filling API docs](https://useanvil.com/docs/api/fill-pdf) for more 
 
 ## Examples
 
-The [examples](https://github.com/anvilco/node-anvil/tree/main/examples) folder has complete, runnable examples in JavaScript and TypeScript: filling a PDF, generating a PDF from Markdown or HTML, e-signing with a template or an uploaded PDF, and embedded signing with a download of the signed documents.
+The [examples](https://github.com/anvilco/node-anvil/tree/main/examples) folder has complete, runnable examples in JavaScript and TypeScript: filling a PDF, generating a PDF from Markdown or HTML, e-signing with a template or an uploaded PDF, and embedded signing with a download of the signed documents. Each runs on Node, Bun or Deno; its first lines say how.
+
+[examples/cloudflare-worker](https://github.com/anvilco/node-anvil/tree/main/examples/cloudflare-worker) is a Cloudflare Worker that fills a PDF and responds with it.
 
 ## Development
 

@@ -3,6 +3,10 @@
 //
 // Run it from a project with @anvilco/anvil installed:
 //   ANVIL_API_KEY=yourKey npx tsx generate-markdown.ts
+//
+// Or with Bun or Deno:
+//   ANVIL_API_KEY=yourKey bun generate-markdown.ts
+//   ANVIL_API_KEY=yourKey deno run --allow-net --allow-env --allow-write generate-markdown.ts
 
 import fs from 'fs'
 import Anvil from '@anvilco/anvil'

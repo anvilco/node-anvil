@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fix: on Bun, a JSON response with an empty body resolved with `data: null`, where Node returns a `SyntaxError` in `errors`.
   - Fix: on Cloudflare Workers, `fillPDF`, `generatePDF` and `downloadDocuments` never settled, as undici's fetch doesn't finish a binary response there. The client now uses the Workers `fetch`, and times requests out itself.
   - Fix: requests that shared a client, or its rate limiter, could fail on Cloudflare Workers while one waited for another, as a Worker request can neither settle another's promises once that request has ended, nor wait only on what another request does. Each request waiting on the rate limiter now has a promise and a timer of its own, and checks the limiter again at least every second.
+- Add a Cloudflare Worker example, [examples/cloudflare-worker](examples/cloudflare-worker), and say how to run each example on Bun and Deno.
 - Add `"type": "commonjs"` to `package.json`, so that runtimes which treat a `.js` file without it as an ES module, like Deno outside `node_modules`, load the client.
 
 ## [v4.7.0]

@@ -4,9 +4,13 @@ import path from 'path'
 import { Readable } from 'stream'
 import { ReadableStream } from 'stream/web'
 
-import { FormData } from 'undici'
+import { FormData as UndiciFormData } from 'undici'
 
 import Anvil from '../index'
+import { runtime } from '../dist/runtime'
+
+// The FormData the client sends files with: Bun's and Deno's own, or undici's
+const FormData = runtime.isBun || runtime.isDeno ? globalThis.FormData : UndiciFormData
 
 const assetsDir = path.join(__dirname, 'assets')
 
@@ -32,6 +36,8 @@ function mockNodeFetchResponse (options = {}) {
   }
 
   mock.json = typeof json === 'function' ? json : () => json
+  // The client reads JSON with text()
+  mock.text = async () => JSON.stringify(await mock.json())
   if (json) {
     headers['content-type'] = 'application/json'
   }
@@ -384,8 +390,8 @@ describe('Anvil API Client', function () {
           code: undefined,
           cause: undefined,
         })
-        // The wording of this message changed in Node 20
-        expect(result.errors[0].message).to.match(/^Unexpected token/)
+        // The wording of this message changed in Node 20, and Bun's JavaScriptCore words it its own way
+        expect(result.errors[0].message).to.match(runtime.isBun ? /^JSON Parse error: Unexpected/ : /^Unexpected token/)
       })
 
       it('sets the rate limiter from the response headers', async function () {

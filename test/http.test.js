@@ -7,8 +7,18 @@ import { Readable } from 'stream'
 import { Agent } from 'undici'
 
 import Anvil, { AnvilRequestError } from '../index'
+import { runtime } from '../dist/runtime'
 
 const assetsDir = path.join(__dirname, 'assets')
+
+// Bun and Deno send requests with their own fetch, which words its errors its own way
+const FETCH_ERRORS = runtime.isBun
+  ? { connection: /^ECONN(RESET|REFUSED)\b/, redirect: /^UnexpectedRedirect\b/, terminated: /^ECONNRESET\b/ }
+  : runtime.isDeno
+    ? { connection: /^fetch failed$/, redirect: /redirect/, terminated: /^error reading a body from connection$/ }
+    : { connection: /^fetch failed$/, redirect: /^fetch failed$/, terminated: /^terminated$/ }
+// They can't send a file as a stream, so read any stream that isn't of a file into memory first
+const BUFFERS_STREAMS = runtime.isBun || runtime.isDeno
 
 const RATE_LIMIT_HEADERS = {
   'x-ratelimit-limit': '10',
@@ -83,6 +93,17 @@ function startServer (handler) {
   })
 }
 
+// A part of a multipart request body
+function getPart (request, name) {
+  const boundary = request.headers['content-type'].split('boundary=')[1]
+  const parts = request.body.toString('latin1').split(`--${boundary}`)
+  return parts.find((part) => part.includes(`name="${name}"`))
+}
+
+function getPartBody (part) {
+  return part.split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, '')
+}
+
 function decodeAuthHeader (header, scheme) {
   return Buffer.from(header.replace(`${scheme} `, ''), 'base64').toString('ascii')
 }
@@ -112,6 +133,7 @@ describe('Anvil API Client over HTTP', function () {
   })
 
   afterEach(async function () {
+    sinon.restore()
     await server.close()
   })
 
@@ -458,7 +480,7 @@ describe('Anvil API Client over HTTP', function () {
       ))
 
       expect(results[0].status).to.eql('rejected')
-      expect(results[0].reason.message).to.eql('fetch failed')
+      expect(results[0].reason.message).to.match(FETCH_ERRORS.connection)
       expect(results.slice(1).map(({ status, value }) => status === 'fulfilled' && value.statusCode)).to.eql([200, 200])
     })
 
@@ -626,7 +648,7 @@ describe('Anvil API Client over HTTP', function () {
 
       const error = await client.requestGraphQL(query, { dataType: 'json' }).then(() => null, (err) => err)
 
-      expect(error.message).to.eql('fetch failed')
+      expect(error.message).to.match(FETCH_ERRORS.connection)
       expect(server.requests).to.have.length(1)
     })
   })
@@ -658,6 +680,8 @@ describe('Anvil API Client over HTTP', function () {
     })
 
     it('is left to a dispatcher of your own', async function () {
+      // On Bun and Deno, the client times requests out itself
+      if (runtime.isBun || runtime.isDeno) this.skip()
       this.timeout(8000)
       handler = () => ({ json: { data: { ok: true } }, delayMS: 1500 })
       const client = createClient({ timeout: 1000, dispatcher: new Agent() })
@@ -787,8 +811,11 @@ describe('Anvil API Client over HTTP', function () {
         .then(() => null, (err) => err)
 
       expect(error).to.be.an.instanceof(TypeError)
-      expect(error.message).to.eql('fetch failed')
-      expect(error.cause.code).to.eql('ECONNREFUSED')
+      expect(error.message).to.match(FETCH_ERRORS.connection)
+      // Deno's own fetch gives no code
+      if (!runtime.isDeno) {
+        expect((error.cause ?? error).code).to.eql('ECONNREFUSED')
+      }
     })
   })
 
@@ -944,8 +971,11 @@ describe('Anvil API Client over HTTP', function () {
 
       expect(error).to.not.be.an.instanceof(AnvilRequestError)
       expect(error).to.be.an.instanceof(TypeError)
-      expect(error.message).to.eql('fetch failed')
-      expect(error.cause.code).to.eql('ECONNREFUSED')
+      expect(error.message).to.match(FETCH_ERRORS.connection)
+      // Deno's own fetch gives no code
+      if (!runtime.isDeno) {
+        expect((error.cause ?? error).code).to.eql('ECONNREFUSED')
+      }
     })
 
     it('still throws for invalid arguments', async function () {
@@ -1004,16 +1034,6 @@ describe('Anvil API Client over HTTP', function () {
   })
 
   describe('file uploads', function () {
-    function getPart (request, name) {
-      const boundary = request.headers['content-type'].split('boundary=')[1]
-      const parts = request.body.toString('latin1').split(`--${boundary}`)
-      return parts.find((part) => part.includes(`name="${name}"`))
-    }
-
-    function getPartBody (part) {
-      return part.split('\r\n\r\n').slice(1).join('\r\n\r\n').replace(/\r\n$/, '')
-    }
-
     it('sends a prepared Buffer as a multipart GraphQL upload', async function () {
       const client = createClient()
       const file = Anvil.prepareGraphQLFile(Buffer.from('%PDF-1.7 buffer'), {
@@ -1107,8 +1127,12 @@ describe('Anvil API Client over HTTP', function () {
       await client.createEtchPacket({ variables: { files: [{ id: 'file1', file }] } })
 
       const [request] = server.requests
-      // Its size isn't known up front, so the request is chunked
-      expect(request.headers['transfer-encoding']).to.eql('chunked')
+      if (BUFFERS_STREAMS) {
+        expect(request.headers['content-length']).to.eql(String(request.body.length))
+      } else {
+        // Its size isn't known up front, so the request is chunked
+        expect(request.headers['transfer-encoding']).to.eql('chunked')
+      }
       const filePart = getPart(request, '1')
       expect(filePart).to.include('filename="from-a-stream.pdf"')
       expect(filePart).to.include('Content-Type: application/pdf')
@@ -1190,6 +1214,7 @@ describe('Anvil API Client over HTTP', function () {
       })
 
       it('fails, rather than sending an empty file, for a stream that can only be read once', async function () {
+        if (BUFFERS_STREAMS) this.skip()
         const client = createClient()
         const file = Anvil.prepareGraphQLFile(Readable.from([Buffer.from('data')]), { filename: 'once.pdf' })
 
@@ -1198,6 +1223,18 @@ describe('Anvil API Client over HTTP', function () {
 
         expect(server.requests).to.have.length(1)
         expect(error.message).to.match(/^Can't send once.pdf again because its stream has already been read/)
+      })
+
+      it('sends a stream that has no path in full again, on Bun and Deno', async function () {
+        if (!BUFFERS_STREAMS) this.skip()
+        const client = createClient()
+        const file = Anvil.prepareGraphQLFile(Readable.from([Buffer.from('data')]), { filename: 'once.pdf' })
+
+        const { statusCode } = await client.createEtchPacket({ variables: { files: [{ id: 'file1', file }] } })
+
+        expect(statusCode).to.eql(200)
+        expect(server.requests).to.have.length(2)
+        expect(getPartBody(getPart(server.requests[1], '1'))).to.eql('data')
       })
     })
 
@@ -1220,8 +1257,14 @@ describe('Anvil API Client over HTTP', function () {
       await new Promise((resolve) => setImmediate(resolve))
       process.off('unhandledRejection', onUnhandled)
 
-      // fetch rejects with a DOMException, which chai doesn't count as an Error
-      expect(error.name).to.eql('AbortError')
+      if (BUFFERS_STREAMS) {
+        // The stream is read before the request is sent
+        expect(error.message).to.eql('disk on fire')
+        expect(server.requests).to.have.length(0)
+      } else {
+        // fetch rejects with a DOMException, which chai doesn't count as an Error
+        expect(error.name).to.eql('AbortError')
+      }
       expect(console.warn).to.have.been.calledWith(sinon.match({ message: 'disk on fire' }))
       expect(unhandled).to.be.undefined
     })
@@ -1232,7 +1275,7 @@ describe('Anvil API Client over HTTP', function () {
 
       await expect(client.createEtchPacket({
         variables: { files: [{ id: 'file1', file: Anvil.prepareGraphQLFile(Buffer.from('data'), { filename: 'a.pdf' }) }] },
-      })).to.be.rejectedWith('fetch failed')
+      })).to.be.rejectedWith(FETCH_ERRORS.redirect)
 
       expect(server.requests).to.have.length(1)
     })
@@ -1280,6 +1323,8 @@ describe('Anvil API Client over HTTP', function () {
     })
 
     it('sends requests with the dispatcher option', async function () {
+      // Bun has no dispatchers
+      if (runtime.isBun) this.skip()
       let dispatched = 0
       class CountingAgent extends Agent {
         dispatch (options, handler) {
@@ -1381,7 +1426,7 @@ describe('Anvil API Client over HTTP', function () {
         writes = [head + 'Content-Type: application/pdf\r\n\r\n', chunk('%PDF-1.7 the first part')]
         const client = createRawClient()
 
-        await expect(client.fillPDF('castEid123', { data: {} })).to.be.rejectedWith(/terminated/)
+        await expect(client.fillPDF('castEid123', { data: {} })).to.be.rejectedWith(FETCH_ERRORS.terminated)
       })
 
       it('still rejects with TypeError: terminated for binary data with throwOnError on', async function () {
@@ -1391,7 +1436,7 @@ describe('Anvil API Client over HTTP', function () {
         const error = await client.fillPDF('castEid123', { data: {} }).then(() => null, (err) => err)
 
         expect(error).to.be.an.instanceof(TypeError)
-        expect(error.message).to.eql('terminated')
+        expect(error.message).to.match(FETCH_ERRORS.terminated)
       })
 
       it('rejects with an AnvilRequestError when a JSON response is cut short with throwOnError on', async function () {
@@ -1402,8 +1447,8 @@ describe('Anvil API Client over HTTP', function () {
           .then(() => null, (err) => err)
 
         expect(error).to.be.an.instanceof(AnvilRequestError)
-        expect(error.message).to.eql('200: TypeError: terminated')
-        expect(error.errors[0].message).to.eql('terminated')
+        expect(error.errors[0].message).to.match(FETCH_ERRORS.terminated)
+        expect(error.message).to.eql(`200: TypeError: ${error.errors[0].message}`)
       })
 
       it('returns an error when the connection closes before a JSON response is complete', async function () {
@@ -1414,8 +1459,179 @@ describe('Anvil API Client over HTTP', function () {
 
         expect(statusCode).to.eql(200)
         expect(errors).to.have.length(1)
-        expect(errors[0].message).to.eql('terminated')
+        expect(errors[0].message).to.match(FETCH_ERRORS.terminated)
       })
     })
   })
+
+  // Bun and Deno send requests with their own fetch and FormData, and the client times them
+  // out itself. These try their way under whichever runtime runs the tests.
+  for (const as of ['Bun', 'Deno']) {
+    describe(`as on ${as}`, function () {
+      const query = { query: '{ currentUser { eid } }' }
+      let original
+
+      beforeEach(function () {
+        original = { ...runtime }
+        runtime.isBun = as === 'Bun'
+        runtime.isDeno = as === 'Deno'
+      })
+
+      afterEach(function () {
+        Object.assign(runtime, original)
+      })
+
+      it('sends the contents of a file from a path, a file stream, part of one, and a stream with no path', async function () {
+        const client = createClient()
+        const filePath = path.join(assetsDir, 'dummy.pdf')
+        const contents = fs.readFileSync(filePath)
+
+        await client.createEtchPacket({
+          variables: {
+            files: [
+              { id: 'a', file: Anvil.prepareGraphQLFile(filePath) },
+              { id: 'b', file: fs.createReadStream(filePath) },
+              { id: 'c', file: fs.createReadStream(filePath, { start: 10, end: 99 }) },
+              { id: 'd', file: Anvil.prepareGraphQLFile(Readable.from(['%PDF-1.7 ', 'streamed']), { filename: 's.pdf', mimetype: 'application/pdf' }) },
+            ],
+          },
+        })
+
+        const [request] = server.requests
+        const partBody = (name) => Buffer.from(getPartBody(getPart(request, name)), 'latin1')
+        expect(request.headers['content-length']).to.eql(String(request.body.length))
+        expect(getPart(request, '1')).to.include('filename="dummy.pdf"')
+        expect(partBody('1')).to.eql(contents)
+        expect(getPart(request, '2')).to.include('filename="dummy.pdf"')
+        expect(partBody('2')).to.eql(contents)
+        expect(partBody('3')).to.eql(contents.subarray(10, 100))
+        expect(getPart(request, '4')).to.include('filename="s.pdf"')
+        expect(getPart(request, '4')).to.include('Content-Type: application/pdf')
+        expect(partBody('4').toString()).to.eql('%PDF-1.7 streamed')
+      })
+
+      it('names a file without a filename "blob"', async function () {
+        const client = createClient()
+        const file = Anvil.prepareGraphQLFile(Buffer.from('data'), { ignoreFilenameValidation: true })
+
+        await client.createEtchPacket({ variables: { files: [{ id: 'file1', file }] } })
+
+        expect(getPart(server.requests[0], '1')).to.include('filename="blob"')
+      })
+
+      it('rejects, and does not retry, when the response headers take longer than the timeout', async function () {
+        handler = () => ({ json: { data: { ok: true } }, delayMS: 500 })
+        const client = createClient({ timeout: 100, maxRetries: 5 })
+
+        const error = await client.requestGraphQL(query, { dataType: 'json' }).then(() => null, (err) => err)
+
+        expect(error).to.be.an.instanceof(TypeError)
+        expect(error.message).to.eql('fetch failed')
+        expect(error.cause.code).to.eql('UND_ERR_HEADERS_TIMEOUT')
+        expect(server.requests).to.have.length(1)
+      })
+
+      it('rejects when a chunk of the body takes longer than the timeout', async function () {
+        // Sends the headers and the start of the body, then nothing
+        const stalling = http.createServer((req, res) => {
+          res.writeHead(200, { 'content-type': 'application/pdf', ...RATE_LIMIT_HEADERS })
+          res.write('%PDF-1.7')
+        })
+        await new Promise((resolve) => stalling.listen(0, '127.0.0.1', resolve))
+        const client = createClient({ baseURL: `http://127.0.0.1:${stalling.address().port}`, timeout: 100 })
+
+        try {
+          const error = await client.fillPDF('castEid123', { data: {} }).then(() => null, (err) => err)
+
+          expect(error).to.be.an.instanceof(TypeError)
+          expect(error.message).to.eql('terminated')
+          expect(error.cause.code).to.eql('UND_ERR_BODY_TIMEOUT')
+        } finally {
+          stalling.closeAllConnections()
+          stalling.close()
+        }
+      })
+
+      it('does not count the time a body waits to be read', async function () {
+        handler = () => ({ body: '%PDF-1.7 the whole thing' })
+        const client = createClient({ timeout: 100 })
+
+        const { data } = await client.fillPDF('castEid123', { data: {} }, { dataType: 'stream' })
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        const chunks = []
+        for await (const chunk of data) chunks.push(chunk)
+
+        expect(Buffer.concat(chunks).toString()).to.eql('%PDF-1.7 the whole thing')
+      })
+
+      it('can be overridden for one request', async function () {
+        handler = () => ({ json: { data: { ok: true } }, delayMS: 300 })
+        const client = createClient({ timeout: 100 })
+
+        const { statusCode } = await client.requestGraphQL(query, { dataType: 'json', timeout: 0 })
+
+        expect(statusCode).to.eql(200)
+      })
+
+      it('times out requests with a dispatcher of your own too', async function () {
+        sinon.stub(console, 'warn')
+        handler = () => ({ json: { data: { ok: true } }, delayMS: 500 })
+        const client = createClient({ timeout: 100, dispatcher: new Agent() })
+
+        const error = await client.requestGraphQL(query, { dataType: 'json' }).then(() => null, (err) => err)
+
+        expect(error.cause.code).to.eql('UND_ERR_HEADERS_TIMEOUT')
+      })
+
+      it('resolves with the response, URL and all', async function () {
+        handler = () => ({ body: 'zip data' })
+        const client = createClient()
+
+        const { response, data } = await client.downloadDocuments('docGroupEid123')
+
+        expect(data.toString()).to.eql('zip data')
+        expect(response.status).to.eql(200)
+        expect(response.url).to.eql(`${server.baseURL}/api/document-group/docGroupEid123.zip`)
+        expect(response.headers.get('x-ratelimit-limit')).to.eql('10')
+      })
+
+      if (as === 'Bun') {
+        it('warns that the dispatcher option has no effect', function () {
+          sinon.stub(console, 'warn')
+
+          createClient({ dispatcher: new Agent() })
+
+          expect(console.warn).to.have.been.calledWith(sinon.match({ message: sinon.match(/^Bun does not support undici dispatchers/) }))
+        })
+      }
+
+      if (as === 'Deno') {
+        it('retries when Deno\'s fetch could not connect', async function () {
+          const cause = new Error('error sending request for url (http://127.0.0.1/graphql): client error (Connect): tcp connect error: Connection refused (os error 111)')
+          sinon.stub(globalThis, 'fetch')
+            .onFirstCall().rejects(new TypeError('fetch failed', { cause }))
+            .callThrough()
+          const client = createClient({ maxRetries: 1 })
+
+          const { statusCode } = await client.requestGraphQL(query, { dataType: 'json' })
+
+          expect(statusCode).to.eql(200)
+          expect(globalThis.fetch).to.have.been.calledTwice
+        })
+
+        it('retries when Deno\'s fetch had the connection closed before the response', async function () {
+          const cause = new Error('error sending request from 127.0.0.1:1 for http://127.0.0.1/graphql (127.0.0.1:2): client error (SendRequest): connection closed before message completed')
+          sinon.stub(globalThis, 'fetch')
+            .onFirstCall().rejects(new TypeError('fetch failed', { cause }))
+            .callThrough()
+          const client = createClient({ maxRetries: 1 })
+
+          const { statusCode } = await client.requestGraphQL(query, { dataType: 'json' })
+
+          expect(statusCode).to.eql(200)
+          expect(globalThis.fetch).to.have.been.calledTwice
+        })
+      }
+    })
+  }
 })

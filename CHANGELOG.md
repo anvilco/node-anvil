@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Support Bun and Deno. See [Bun and Deno](README.md#bun-and-deno).
+  - Fix: on Bun, a file given to `prepareGraphQLFile` as a path or a stream was sent empty, without an error. Bun's `FormData` only sends the bytes a `File` was made with, so these are now sent as Blobs: a path or a file stream is read when the request is sent, and any other stream is read into memory first.
+  - Fix: on Bun, `timeout` had no effect, as Bun has no undici dispatchers. The client now times requests out itself on Bun and Deno, rejecting as on Node. The `dispatcher` option still has no effect on Bun, and the client warns when it is given one.
+  - Fix: on Deno, a response cut short by the connection closing never settled, even with a `timeout`. undici's fetch doesn't notice the connection closing on Deno, so the client now uses Deno's own `fetch`, unless given a `dispatcher`.
+  - Fix: on Bun, a JSON response with an empty body resolved with `data: null`, where Node returns a `SyntaxError` in `errors`.
+- Add `"type": "commonjs"` to `package.json`, so that runtimes which treat a `.js` file without it as an ES module, like Deno outside `node_modules`, load the client.
+
 ## [v4.7.0]
 
 - Update `@anvilco/types` to `^1.3.0`, with the production API's current types.

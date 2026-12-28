@@ -323,6 +323,7 @@ declare class Anvil {
     /**
      * @param {string} url A full URL, from _url
      * @param {Object} options
+     * @param {number | null} [timeout] The request's own timeout, to use rather than the client's
      * @returns {Promise<import('undici').Response>}
      * @private
      */

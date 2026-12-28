@@ -3,12 +3,13 @@ import fs from 'fs'
 import { basename } from 'path'
 import { Readable as NodeReadable, Stream } from 'stream'
 
-import { Agent, fetch, FormData } from 'undici'
+import { Agent, fetch as undiciFetch, FormData as UndiciFormData } from 'undici'
 
 import UploadWithOptions from './UploadWithOptions'
 import { version, description } from '../package.json'
 import { AnvilRequestError, looksLikeJsonError, normalizeNodeError, normalizeJsonErrors } from './errors'
 import { queries, mutations } from './graphql'
+import { runtime } from './runtime'
 import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_REQUEST_LIMIT,
@@ -191,13 +192,167 @@ const agents = new Map()
  */
 function agentWithTimeout (timeout) {
   // 0 turns undici's timeouts off
-  const ms = timeout > 0 && Number.isFinite(timeout) ? Math.round(timeout) : 0
+  const ms = timeoutMs(timeout)
   let agent = agents.get(ms)
   if (!agent) {
     agent = new Agent({ headersTimeout: ms, bodyTimeout: ms })
     agents.set(ms, agent)
   }
   return agent
+}
+
+/**
+ * The fetch, and the FormData it can send, for a request. undici's, except on Bun, whose
+ * undici is its own fetch anyway, and on Deno, where undici can wait forever for a response
+ * cut short. Deno still uses undici for a dispatcher of your own, which only undici takes.
+ * `streamsFiles` is whether FormData sends a StreamedFile's stream, which only undici's does.
+ * @param {any} dispatcher A dispatcher the request was given, rather than one of our own
+ * @returns {{ fetch: typeof undiciFetch, FormData: typeof UndiciFormData, streamsFiles: boolean }}
+ * @private
+ */
+function transportFor (dispatcher) {
+  if (runtime.isBun || (runtime.isDeno && !dispatcher)) {
+    // @ts-ignore The runtime's fetch and FormData, which have their own types
+    return { fetch: globalThis.fetch, FormData: globalThis.FormData, streamsFiles: false }
+  }
+  return { fetch: undiciFetch, FormData: UndiciFormData, streamsFiles: true }
+}
+
+/**
+ * @param {number | null | undefined} timeout
+ * @returns {number} The timeout in milliseconds, or 0 for none
+ * @private
+ */
+function timeoutMs (timeout) {
+  return timeout > 0 && Number.isFinite(timeout) ? Math.round(timeout) : 0
+}
+
+/**
+ * The error undici gives a request that runs out of time
+ * @param {'Headers' | 'Body'} what
+ * @returns {Error & { code: string }}
+ * @private
+ */
+function timeoutError (what) {
+  const error = /** @type {Error & { code: string }} */ (new Error(`${what} Timeout Error`))
+  error.name = `${what}TimeoutError`
+  error.code = `UND_ERR_${what.toUpperCase()}_TIMEOUT`
+  return error
+}
+
+// Statuses whose responses can't have a body, nor be made with one
+const NULL_BODY_STATUSES = [101, 103, 204, 205, 304]
+
+/**
+ * fetch, giving up when the response headers, and then any chunk of the body, take longer
+ * than `timeout`. What undici's headersTimeout and bodyTimeout do, for runtimes where they
+ * don't, and rejecting the same way.
+ * @param {typeof undiciFetch} fetchFn
+ * @param {string} url
+ * @param {Object} options
+ * @param {number | null | undefined} timeout
+ * @returns {Promise<import('undici').Response>}
+ * @private
+ */
+async function fetchWithTimeout (fetchFn, url, options, timeout) {
+  const ms = timeoutMs(timeout)
+  if (!ms) {
+    return fetchFn(url, options)
+  }
+
+  const controller = new AbortController()
+  const { signal } = options
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort(signal.reason)
+    } else {
+      signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true })
+    }
+  }
+  let timer
+  const startTimer = (error) => {
+    timer = setTimeout(() => controller.abort(error), ms)
+  }
+
+  const headersTimeout = timeoutError('Headers')
+  startTimer(headersTimeout)
+  let response
+  try {
+    response = await fetchFn(url, { ...options, signal: controller.signal })
+  } catch (err) {
+    if (controller.signal.reason === headersTimeout) {
+      throw new TypeError('fetch failed', { cause: headersTimeout })
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+
+  if (!response.body || NULL_BODY_STATUSES.includes(response.status)) {
+    return response
+  }
+
+  // Only time the waits for the network, not for whatever is reading the body
+  const bodyTimeout = timeoutError('Body')
+  const reader = response.body.getReader()
+  const body = new ReadableStream({
+    async pull (bodyController) {
+      startTimer(bodyTimeout)
+      try {
+        const { done, value } = await reader.read()
+        if (done) {
+          bodyController.close()
+        } else {
+          bodyController.enqueue(value)
+        }
+      } catch (err) {
+        bodyController.error(controller.signal.reason === bodyTimeout ? new TypeError('terminated', { cause: bodyTimeout }) : err)
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    cancel (reason) {
+      return reader.cancel(reason)
+    },
+  })
+
+  const timed = new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  })
+  // A Response made here has no URL of its own, e.g. the one a redirect went to
+  for (const key of ['url', 'redirected', 'type']) {
+    Object.defineProperty(timed, key, { value: response[key] })
+  }
+  // @ts-ignore The runtime's Response, which has its own type
+  return timed
+}
+
+/**
+ * Reads a response body as JSON. Rather than response.json(), which on Bun resolves with null
+ * for an empty body, where Node and Deno reject.
+ * @param {import('undici').Response} response
+ * @returns {Promise<any>}
+ * @private
+ */
+async function readJSON (response) {
+  return JSON.parse(await response.text())
+}
+
+/**
+ * Reads a Node stream into a Blob
+ * @param {any} stream
+ * @param {string} [type]
+ * @returns {Promise<Blob>}
+ * @private
+ */
+async function streamToBlob (stream, type) {
+  const chunks = []
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
+  }
+  return new Blob(chunks, { type: type || '' })
 }
 
 // What fetch rejects with when the request never got a response: nothing to connect to,
@@ -208,6 +363,10 @@ const CONNECTION_ERROR_CODES = new Set([
   'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
 ])
 
+// Deno's own fetch gives no codes, only its HTTP client's messages: one for failing to
+// connect (refused, DNS and the like), and one for the connection closing before the response
+const DENO_CONNECTION_ERROR_RE = /client error \(Connect\)|connection closed before message completed/
+
 /**
  * @param {any} err
  * @returns {boolean}
@@ -217,6 +376,7 @@ function isConnectionError (err) {
   const cause = err?.cause ?? err
   if (!cause) return false
   if (CONNECTION_ERROR_CODES.has(cause.code)) return true
+  if (runtime.isDeno && DENO_CONNECTION_ERROR_RE.test(cause.message)) return true
   // Node reports a failure to connect to any of a host's addresses as an AggregateError
   return Array.isArray(cause.errors) && cause.errors.some((e) => CONNECTION_ERROR_CODES.has(e?.code))
 }
@@ -284,6 +444,9 @@ class Anvil {
     )
 
     this.dispatcher = this.options.dispatcher || agentWithTimeout(this.options.timeout)
+    if (this.options.dispatcher && runtime.isBun) {
+      console.warn(new Warning('Bun does not support undici dispatchers, so the `dispatcher` option has no effect. For a proxy, set HTTPS_PROXY.'))
+    }
   }
 
   /** Requests allowed per `limitIntervalMs`, from the API once it has answered */
@@ -612,6 +775,7 @@ class Anvil {
         abortController.abort()
       }
       const abortOnError = (stream) => stream.on('error', abortRequest)
+      const { FormData, streamsFiles } = transportFor(this.options.dispatcher)
       const form = new FormData()
 
       form.append('operations', operationJSON)
@@ -624,7 +788,7 @@ class Anvil {
       form.append('map', JSON.stringify(map))
 
       i = 0
-      filesMap.forEach((paths, file) => {
+      for (let file of filesMap.keys()) {
         // Ensure that the file has been run through the prepareGraphQLFile process
         // and checks
         if (file instanceof UploadWithOptions === false) {
@@ -642,8 +806,28 @@ class Anvil {
           abortOnError(file)
         }
 
-        // If file a path to a file?
-        if (typeof file === 'string') {
+        if (!streamsFiles && (typeof file === 'string' || file instanceof Stream)) {
+          // This FormData can't send a StreamedFile, so give it a Blob. One of a file is
+          // read when the request is sent, and again if it is retried. Any other stream
+          // is read into memory now.
+          /** @type {any} */
+          const input = file
+          const filePath = typeof input === 'string' ? input : typeof input.path === 'string' ? input.path : undefined
+          if (filePath) {
+            filename ??= basename(filePath)
+            const blob = await fs.openAsBlob(filePath, { type: mimetype })
+            if (typeof input === 'string') {
+              file = blob
+            } else {
+              // The Blob reads the file itself
+              input.destroy()
+              const { start = 0, end = Infinity } = input
+              file = blob.slice(start, end === Infinity ? undefined : end + 1, mimetype)
+            }
+          } else {
+            file = await streamToBlob(input, mimetype)
+          }
+        } else if (typeof file === 'string') {
           const filePath = file
           filename ??= basename(filePath)
           // Only opened when the request is sent, and streamed rather than read into memory.
@@ -713,12 +897,13 @@ class Anvil {
         // Passing an undefined filename would name the file "undefined". A StreamedFile
         // carries its own name, and passing one would make FormData copy it into a plain
         // File, which reads the whole file into memory and loses the stream.
-        if (filename === undefined || file instanceof StreamedFile) {
+        if (file instanceof StreamedFile || (filename === undefined && streamsFiles)) {
           form.append(`${++i}`, file)
         } else {
-          form.append(`${++i}`, file, filename)
+          // Bun's FormData gives a Blob without a name an empty filename, not "blob"
+          form.append(`${++i}`, file, filename ?? file.name ?? 'blob')
         }
-      })
+      }
 
       options.signal = abortController.signal
       options.body = form
@@ -732,7 +917,7 @@ class Anvil {
 
     const url = this._url('/graphql')
     const result = await this._wrapRequest(
-      () => this._request(url, this._withTimeout(options, clientOptions)),
+      () => this._request(url, this._withTimeout(options, clientOptions), clientOptions?.timeout),
       clientOptions,
     )
     const { response, statusCode, data, errors } = result
@@ -761,7 +946,7 @@ class Anvil {
     // Before _wrapRequest, so a refused URL doesn't take a turn from the rate limiter
     const fullURL = this._url(url)
     const result = await this._wrapRequest(
-      () => this._request(fullURL, this._withTimeout(fetchOptions, clientOptions)),
+      () => this._request(fullURL, this._withTimeout(fetchOptions, clientOptions), clientOptions?.timeout),
       clientOptions,
     )
     const { response, statusCode, data, errors } = result
@@ -865,7 +1050,8 @@ class Anvil {
    */
   _withTimeout (options, clientOptions) {
     const timeout = clientOptions?.timeout
-    if (timeout === undefined || options?.dispatcher || this.options.dispatcher) {
+    // On Bun and Deno, _request times requests out itself
+    if (timeout === undefined || options?.dispatcher || this.options.dispatcher || runtime.isBun || runtime.isDeno) {
       return options
     }
     return { ...options, dispatcher: agentWithTimeout(timeout) }
@@ -874,13 +1060,18 @@ class Anvil {
   /**
    * @param {string} url A full URL, from _url
    * @param {Object} options
+   * @param {number | null} [timeout] The request's own timeout, to use rather than the client's
    * @returns {Promise<import('undici').Response>}
    * @private
    */
-  _request (url, options) {
+  _request (url, options, timeout) {
+    const { fetch, streamsFiles } = transportFor(options?.dispatcher || this.options.dispatcher)
     const opts = {
       dispatcher: this.dispatcher,
       ...this._addDefaultHeaders(options),
+    }
+    if (!streamsFiles) {
+      delete opts.dispatcher
     }
     // fetch needs this to send a stream body
     if (isStreamBody(opts.body) && !opts.duplex) {
@@ -888,12 +1079,17 @@ class Anvil {
     }
     // Refuse up front to send a file whose stream has already been read, with a clear error.
     // An error thrown while the body is being sent would not reach the caller.
-    if (opts.body instanceof FormData) {
+    if (opts.body instanceof UndiciFormData) {
       for (const value of opts.body.values()) {
         if (value instanceof StreamedFile) {
           value.checkCanSend()
         }
       }
+    }
+    // Bun has no undici timeouts, and on Deno undici's don't notice a connection that has
+    // gone, so the client times requests out itself
+    if (runtime.isBun || runtime.isDeno) {
+      return fetchWithTimeout(fetch, url, opts, timeout === undefined ? this.options.timeout : timeout)
     }
     return fetch(url, opts)
   }
@@ -961,7 +1157,7 @@ class Anvil {
         // Re-set the dataType so we don't fall into the wrong flow later on
         dataType = DATA_TYPE_JSON
         try {
-          json = await response.json()
+          json = await readJSON(response)
           isError = looksLikeJsonError({ json })
         } catch (err) {
           nodeError = err
@@ -995,12 +1191,12 @@ class Anvil {
           data = await response.arrayBuffer()
           break
         case DATA_TYPE_JSON:
-          // Can't call json() twice, so we'll see if we already did that
-          data = json || await response.json()
+          // The body can only be read once, so we'll see if we already did that
+          data = json !== undefined ? json : await readJSON(response)
           break
         default:
           console.warn('Using default response dataType of "json". Please specify a dataType.')
-          data = await response.json()
+          data = await readJSON(response)
           break
       }
 

@@ -74,6 +74,34 @@ jobs:
     - run: yarn install --immutable
     - run: yarn test
 
+  # The same tests, with the client running on Bun and on Deno. Node still installs and builds.
+  runtime-test:
+    name: Unit Test (${{ matrix.runtime }})
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs:
+      - prepare-node
+    strategy:
+      matrix:
+        runtime: [bun, deno]
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - run: corepack enable
+    - name: Setup Node.js
+      uses: actions/setup-node@v7
+      with:
+        node-version-file: 'package.json'
+        cache: 'yarn'
+    - name: Setup Bun
+      if: matrix.runtime == 'bun'
+      uses: oven-sh/setup-bun@v2
+    - name: Setup Deno
+      if: matrix.runtime == 'deno'
+      uses: denoland/setup-deno@v2
+    - run: yarn install --immutable
+    - run: yarn test:${{ matrix.runtime }}
+
   build-e2e-package:
     name: Build E2E Package
     runs-on: blacksmith-4vcpu-ubuntu-2404

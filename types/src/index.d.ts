@@ -2,6 +2,12 @@
 export { AnvilRequestError };
 export default Anvil;
 /**
+ * An undici dispatcher, e.g. an Agent or a ProxyAgent. Named here, rather than inline, so that
+ * the generated types import it from 'undici', where the ESM types can resolve it, rather than
+ * from 'undici/types/dispatcher', where they can't.
+ */
+export type Dispatcher = import('undici').Dispatcher;
+/**
  * `baseUrl` is another spelling of `baseURL`. `dispatcher` is an undici dispatcher to send
  * requests with, e.g. a ProxyAgent; it defaults to an Agent of the client's own.
  * `throwOnError` makes methods reject with an AnvilRequestError when the API responds with
@@ -18,12 +24,21 @@ export default Anvil;
  */
 export type AnvilOptions = import('@anvilco/types').AnvilOptions & {
     baseUrl?: string;
-    dispatcher?: import('undici').Dispatcher;
+    dispatcher?: Dispatcher;
     throwOnError?: boolean;
     timeout?: number | null;
     maxRetries?: number;
     shareRateLimiter?: boolean;
     rateLimiter?: RateLimiter;
+};
+/**
+ * The client's options: those given, over the defaults
+ */
+export type ResolvedAnvilOptions = AnvilOptions & typeof defaultOptions & {
+    requestLimit: number;
+    requestLimitMS: number;
+    maxRetries: number;
+    shareRateLimiter: boolean;
 };
 export type GraphQLResponse = import('@anvilco/types').GraphQLResponse<GraphQLResponseData>;
 /**
@@ -126,27 +141,12 @@ declare class Anvil {
      * @param {AnvilOptions?} options
      */
     constructor(options: AnvilOptions | null);
-    /** @type {AnvilOptions & typeof defaultOptions & { requestLimit: number, requestLimitMS: number, maxRetries: number, shareRateLimiter: boolean }} */
-    options: import("@anvilco/types").AnvilOptions & {
-        baseUrl?: string;
-        dispatcher?: import("undici/types/dispatcher").default;
-        throwOnError?: boolean;
-        timeout?: number;
-        maxRetries?: number;
-        shareRateLimiter?: boolean;
-        rateLimiter?: RateLimiter;
-    } & {
-        baseURL: string;
-        userAgent: string;
-    } & {
-        requestLimit: number;
-        requestLimitMS: number;
-        maxRetries: number;
-        shareRateLimiter: boolean;
-    };
+    /** @type {ResolvedAnvilOptions} */
+    options: ResolvedAnvilOptions;
     authHeader: string;
     rateLimiter: RateLimiter;
-    dispatcher: import("undici/types/dispatcher").default;
+    /** @type {Dispatcher} */
+    dispatcher: Dispatcher;
     /** Requests allowed per `limitIntervalMs`, from the API once it has answered */
     get limitTokens(): number;
     get limitIntervalMs(): number;
@@ -393,13 +393,13 @@ declare namespace Anvil {
     export { VERSION_LATEST_PUBLISHED };
 }
 import { RateLimiter } from './rate-limiter';
-import { Stream } from 'stream';
-import { File } from 'buffer';
-import UploadWithOptions from './UploadWithOptions';
 declare namespace defaultOptions {
     let baseURL: string;
     let userAgent: string;
 }
+import { Stream } from 'stream';
+import { File } from 'buffer';
+import UploadWithOptions from './UploadWithOptions';
 declare const VERSION_LATEST: -1;
 declare const VERSION_LATEST_PUBLISHED: -2;
 //# sourceMappingURL=index.d.ts.map

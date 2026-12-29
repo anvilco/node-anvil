@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Fix: in an ES module TypeScript project with `moduleResolution: "NodeNext"` (or `Node16`) and `skipLibCheck: false`, the client's types gave two `Cannot find module 'undici/types/dispatcher'` errors. They now import `Dispatcher` from `undici`. The `options` property is now typed as the new `ResolvedAnvilOptions`, and `Dispatcher` is exported as a type.
+
 ## [v4.8.0]
 
 - Support Bun, Deno and Cloudflare Workers. See [Bun, Deno and Cloudflare Workers](README.md#bun-deno-and-cloudflare-workers).

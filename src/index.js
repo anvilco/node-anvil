@@ -34,9 +34,16 @@ let extractFiles
 // https://www.npmjs.com/package/@anvilco/types
 
 /**
+ * An undici dispatcher, e.g. an Agent or a ProxyAgent. Named here, rather than inline, so that
+ * the generated types import it from 'undici', where the ESM types can resolve it, rather than
+ * from 'undici/types/dispatcher', where they can't.
+ * @typedef {import('undici').Dispatcher} Dispatcher
+ */
+
+/**
  * @typedef {import('@anvilco/types').AnvilOptions & {
  *   baseUrl?: string,
- *   dispatcher?: import('undici').Dispatcher,
+ *   dispatcher?: Dispatcher,
  *   throwOnError?: boolean,
  *   timeout?: number | null,
  *   maxRetries?: number,
@@ -56,6 +63,11 @@ let extractFiles
  *   `shareRateLimiter` (on) makes every client in the process with the same `baseURL` and
  *   credentials share one rate limiter, as the API's limit is per account. `rateLimiter` is
  *   one to use instead.
+ */
+
+/**
+ * The client's options: those given, over the defaults
+ * @typedef {AnvilOptions & typeof defaultOptions & { requestLimit: number, requestLimitMS: number, maxRetries: number, shareRateLimiter: boolean }} ResolvedAnvilOptions
  */
 
 /** @typedef {import('@anvilco/types').GraphQLResponse<GraphQLResponseData>} GraphQLResponse */
@@ -418,7 +430,7 @@ class Anvil {
       givenOptions.baseURL = baseUrl
     }
 
-    /** @type {AnvilOptions & typeof defaultOptions & { requestLimit: number, requestLimitMS: number, maxRetries: number, shareRateLimiter: boolean }} */
+    /** @type {ResolvedAnvilOptions} */
     this.options = {
       ...defaultOptions,
       requestLimit: DEFAULT_REQUEST_LIMIT,
@@ -458,6 +470,7 @@ class Anvil {
         : new RateLimiter({ limit: requestLimit, intervalMs: requestLimitMS })
     )
 
+    /** @type {Dispatcher} */
     this.dispatcher = this.options.dispatcher || agentWithTimeout(this.options.timeout)
     if (this.options.dispatcher && runtime.isBun) {
       console.warn(new Warning('Bun does not support undici dispatchers, so the `dispatcher` option has no effect. For a proxy, set HTTPS_PROXY.'))

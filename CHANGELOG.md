@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v4.8.0]
+
 - Support Bun, Deno and Cloudflare Workers. See [Bun, Deno and Cloudflare Workers](README.md#bun-deno-and-cloudflare-workers).
   - Fix: on Bun, a file given to `prepareGraphQLFile` as a path or a stream was sent empty, without an error. Bun's `FormData` only sends the bytes a `File` was made with, so these are now sent as Blobs: a path or a file stream is read when the request is sent, and any other stream is read into memory first.
   - Fix: on Bun, `timeout` had no effect, as Bun has no undici dispatchers. The client now times requests out itself on Bun and Deno, rejecting as on Node. The `dispatcher` option still has no effect on Bun, and the client warns when it is given one.

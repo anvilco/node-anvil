@@ -18,7 +18,7 @@ Learn more on our [Anvil developer page](https://www.useanvil.com/developers/). 
 
 This library and the Anvil APIs are intended to be used on a server or server-like environment. It will fail in a browser environment.
 
-Requires Node 20 or later.
+Requires Node 20 or later. It also runs on [Bun](https://bun.sh), [Deno](https://deno.com) and [Cloudflare Workers](https://developers.cloudflare.com/workers/); see [Bun, Deno and Cloudflare Workers](#bun-deno-and-cloudflare-workers).
 
 ```sh
 yarn add @anvilco/anvil
@@ -30,6 +30,46 @@ It works as a CommonJS module or an ES module, in JavaScript or TypeScript:
 const Anvil = require('@anvilco/anvil')
 // or
 import Anvil from '@anvilco/anvil'
+```
+
+### Bun, Deno and Cloudflare Workers
+
+The client runs on Bun, Deno and Cloudflare Workers as it does on Node, with a few differences, as it sends requests with their own `fetch`:
+
+- Files given to `prepareGraphQLFile` as a stream that isn't of a file are read into memory before the request is sent, rather than streamed. A path or a file stream is still read when the request is sent. Because they're read up front, such streams can be sent again when a request is retried.
+- On Bun and Cloudflare Workers, the `dispatcher` option has no effect. On Bun, for a proxy, set the `HTTPS_PROXY` environment variable.
+- `timeout` applies even with a `dispatcher` of your own.
+- What a request rejects with when it can't connect, or when the response is cut short, is worded by the runtime's `fetch`. Deno's and Cloudflare's have no `code`.
+
+On Deno, import the client from npm, and allow it the network, the environment (for `ANVIL_API_KEY`) and the files you upload by path:
+
+```ts
+import Anvil from 'npm:@anvilco/anvil'
+```
+
+```sh
+deno run --allow-net --allow-env --allow-read main.ts
+```
+
+On Cloudflare Workers, turn on the [`nodejs_compat`](https://developers.cloudflare.com/workers/runtime-apis/nodejs/) compatibility flag, and upload files as a `Buffer`, `Blob` or `File`, as a Worker has no files of its own to upload by path. A redirected upload resolves with the `3xx` in `errors`, rather than rejecting. One client can serve every request the Worker handles:
+
+```toml
+# wrangler.toml
+compatibility_flags = ["nodejs_compat"]
+```
+
+```js
+import Anvil from '@anvilco/anvil'
+
+let anvil
+
+export default {
+  async fetch (request, env) {
+    anvil ??= new Anvil({ apiKey: env.ANVIL_API_KEY })
+    const { data } = await anvil.fillPDF('<castEid>', { data: { name: 'Sally' } })
+    return new Response(data, { headers: { 'Content-Type': 'application/pdf' } })
+  },
+}
 ```
 
 ### TypeScript
@@ -608,6 +648,7 @@ Options for the Anvil Client. Defaults are shown after each option key.
   // An undici Dispatcher to send requests with, e.g. to use a proxy:
   // new ProxyAgent('http://proxy.example.com:8080'). Defaults to the client's own Agent.
   // With a dispatcher of your own, `timeout` has no effect: set the timeouts on it.
+  // Not on Bun or Cloudflare Workers. See Bun, Deno and Cloudflare Workers.
   dispatcher: <undici_dispatcher>,
 
   // Reject with an AnvilRequestError when the API responds with an error, rather
@@ -767,7 +808,7 @@ Set `maxRetries: 0` to turn retries off. Pass `debug: true` in a request's optio
 
 ### Timeouts
 
-Each request waits up to `timeout` milliseconds (5 minutes) for the response headers, and then for each chunk of the body. A request that runs out of time rejects with a `TypeError: fetch failed` whose `cause.code` is `UND_ERR_HEADERS_TIMEOUT` or `UND_ERR_BODY_TIMEOUT`. Set `timeout` on the client, or for one request in the options of `fillPDF`, `generatePDF`, `downloadDocuments`, `requestGraphQL` or `requestREST`; `null` or `0` waits forever. With a `dispatcher` of your own, set the timeouts on it instead.
+Each request waits up to `timeout` milliseconds (5 minutes) for the response headers, and then for each chunk of the body. A request that runs out of time rejects with a `TypeError: fetch failed` whose `cause.code` is `UND_ERR_HEADERS_TIMEOUT` or `UND_ERR_BODY_TIMEOUT`. Set `timeout` on the client, or for one request in the options of `fillPDF`, `generatePDF`, `downloadDocuments`, `requestGraphQL` or `requestREST`; `null` or `0` waits forever. With a `dispatcher` of your own, set the timeouts on it instead, except on Bun, Deno and Cloudflare Workers, where `timeout` still applies.
 
 ## API Documentation
 
@@ -777,7 +818,9 @@ See the [PDF filling API docs](https://useanvil.com/docs/api/fill-pdf) for more 
 
 ## Examples
 
-The [examples](https://github.com/anvilco/node-anvil/tree/main/examples) folder has complete, runnable examples in JavaScript and TypeScript: filling a PDF, generating a PDF from Markdown or HTML, e-signing with a template or an uploaded PDF, and embedded signing with a download of the signed documents.
+The [examples](https://github.com/anvilco/node-anvil/tree/main/examples) folder has complete, runnable examples in JavaScript and TypeScript: filling a PDF, generating a PDF from Markdown or HTML, e-signing with a template or an uploaded PDF, and embedded signing with a download of the signed documents. Each runs on Node, Bun or Deno; its first lines say how.
+
+[examples/cloudflare-worker](https://github.com/anvilco/node-anvil/tree/main/examples/cloudflare-worker) is a Cloudflare Worker that fills a PDF and responds with it.
 
 ## Development
 

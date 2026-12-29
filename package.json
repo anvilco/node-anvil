@@ -5,10 +5,14 @@
   "author": "Anvil Foundry Inc.",
   "homepage": "https://github.com/anvilco/node-anvil#readme",
   "license": "MIT",
+  "type": "commonjs",
   "keywords": [
     "pdf",
     "pdf-fill",
-    "json-to-pdf"
+    "json-to-pdf",
+    "bun",
+    "deno",
+    "cloudflare-workers"
   ],
   "bugs": {
     "url": "https://github.com/anvilco/node-anvil/issues"
@@ -67,6 +71,9 @@
     "lint": "eslint 'src/**/*.js' 'test/**/*.js' test-client.js",
     "lint:quiet": "yarn run lint --quiet",
     "check:graphql": "yarn build && node dev/check-graphql.mjs",
+    "test:bun": "yarn prepare && bun node_modules/.bin/mocha --config ./test/mocha.js",
+    "test:deno": "yarn prepare && deno run -A node_modules/.bin/mocha --config ./test/mocha.js",
+    "test:workers": "npm pack --pack-destination test/workers && mv test/workers/anvilco-anvil-*.tgz test/workers/anvil.tgz && npm --prefix test/workers run prep && npm --prefix test/workers install && node test/workers/run.mjs",
     "test:debug": "yarn test --inspect-brk=0.0.0.0:9223",
     "test-client": "yarn build && node test-client.js",
     "test:watch": "nodemon --signal SIGINT --watch test --watch src -x 'yarn test'",

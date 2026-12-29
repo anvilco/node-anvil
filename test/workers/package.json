@@ -1,0 +1,13 @@
+{
+  "name": "workers-smoke-test",
+  "private": true,
+  "description": "Runs the packed client in Cloudflare Workers, locally, with wrangler",
+  "type": "module",
+  "scripts": {
+    "prep": "rm -rf package-lock.json node_modules/@anvilco/anvil"
+  },
+  "dependencies": {
+    "@anvilco/anvil": "file:anvil.tgz",
+    "wrangler": "^4.177.0"
+  }
+}

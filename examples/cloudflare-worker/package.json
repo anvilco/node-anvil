@@ -1,0 +1,15 @@
+{
+  "name": "anvil-cloudflare-worker-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@anvilco/anvil": "latest"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

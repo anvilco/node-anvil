@@ -5,6 +5,10 @@
 // Run it from this directory, in a project with @anvilco/anvil installed:
 //   ANVIL_API_KEY=yourKey node sign-upload.js your.real.email@example.com
 //
+// Or with Bun or Deno:
+//   ANVIL_API_KEY=yourKey bun sign-upload.js your.real.email@example.com
+//   ANVIL_API_KEY=yourKey deno run --allow-net --allow-env --allow-read sign-upload.js your.real.email@example.com
+//
 // A signature request email is sent to the address you pass, so use your real
 // email address. The new packet also appears in your dashboard's e-sign area.
 

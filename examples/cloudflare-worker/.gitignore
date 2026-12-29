@@ -1,0 +1,3 @@
+# Local secrets, e.g. ANVIL_API_KEY, and wrangler dev state
+.dev.vars
+.wrangler/

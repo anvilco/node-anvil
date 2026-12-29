@@ -4,6 +4,17 @@ packageManagerInstall:
   - pnpm add @anvilco/anvil
   - bun add @anvilco/anvil
 requirements: Node.js 20 or later
+# The runtimes the client runs on: the runtime tiles on the marketing site's SDK
+# pages, each linking to how to use it there
+frameworks:
+  - label: Node.js
+    url: https://github.com/anvilco/node-anvil#usage
+  - label: Bun
+    url: https://github.com/anvilco/node-anvil#bun-deno-and-cloudflare-workers
+  - label: Deno
+    url: https://github.com/anvilco/node-anvil#bun-deno-and-cloudflare-workers
+  - label: Cloudflare Workers
+    url: https://github.com/anvilco/node-anvil#bun-deno-and-cloudflare-workers
 languages:
   - key: javascript
     label: JavaScript

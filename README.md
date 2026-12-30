@@ -66,11 +66,14 @@ let anvil
 export default {
   async fetch (request, env) {
     anvil ??= new Anvil({ apiKey: env.ANVIL_API_KEY })
-    const { data } = await anvil.fillPDF('<castEid>', { data: { name: 'Sally' } })
+    const { statusCode, data, errors } = await anvil.fillPDF('<castEid>', { data: { name: 'Sally' } })
+    if (statusCode !== 200) return Response.json({ statusCode, errors }, { status: 502 })
     return new Response(data, { headers: { 'Content-Type': 'application/pdf' } })
   },
 }
 ```
+
+An error from the API resolves with `errors` rather than rejecting (see [Errors](#errors)), so check `statusCode` before responding with `data`. Otherwise a failed fill responds `200` with an empty PDF.
 
 ### TypeScript
 
